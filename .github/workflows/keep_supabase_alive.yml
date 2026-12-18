@@ -2,9 +2,9 @@ name: Keep Supabase Alive
 
 on:
   schedule:
-    # Executa todos os dias às 10:00 UTC (07:00 Horário de Brasília)
-    # Impede que o Supabase entre em modo de pausa por 7 dias de inatividade
-    - cron: '0 10 */4 * *'
+    # Executa a cada 3 dias às 10:00 UTC (07:00 Horário de Brasília)
+    # Dá margem de segurança caso uma execução falhe, mantendo dentro do limite de 7 dias
+    - cron: '0 10 */3 * *'
   workflow_dispatch: # Permite rodar manualmente a qualquer momento pela interface do GitHub
 
 jobs:
@@ -21,11 +21,15 @@ jobs:
             exit 1
           fi
 
-          # Remove barra final se houver
-          CLEAN_URL="${SUPABASE_URL%/}"
+          # Remove espaços/quebras de linha acidentais e barra final
+          CLEAN_URL=$(echo "$SUPABASE_URL" | tr -d '[:space:]')
+          CLEAN_URL="${CLEAN_URL%/}"
 
           echo "Enviando requisição de atividade para o Supabase..."
-          HTTP_STATUS=$(curl -s -o response.txt -w "%{http_code}" -X GET "$CLEAN_URL/rest/v1/produtos?select=id&limit=1" \
+          HTTP_STATUS=$(curl -sS --retry 3 --retry-delay 10 --retry-all-errors \
+            --connect-timeout 15 --max-time 30 \
+            -o response.txt -w "%{http_code}" \
+            -X GET "$CLEAN_URL/rest/v1/produtos?select=id&limit=1" \
             -H "apikey: $SUPABASE_ANON_KEY" \
             -H "Authorization: Bearer $SUPABASE_ANON_KEY")
 
@@ -34,8 +38,9 @@ jobs:
           if [ "$HTTP_STATUS" -ge 200 ] && [ "$HTTP_STATUS" -lt 400 ]; then
             echo "✅ Sucesso! Banco de dados ativo e respondendo normalmente."
           else
-            echo "⚠️ Resposta recebida: $HTTP_STATUS"
-            cat response.txt
+            echo "::error::Resposta inesperada recebida: $HTTP_STATUS"
+            [ -f response.txt ] && cat response.txt
             echo ""
-            echo "Atenção: Se o banco já estiver pausado, você precisa clicar em 'Resume project' no painel do Supabase uma vez."
+            echo "Atenção: Se o banco já estiver pausado, você precisa clicar em 'Restore project' no painel do Supabase uma vez."
+            exit 1
           fi
